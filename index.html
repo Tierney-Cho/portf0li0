@@ -556,7 +556,7 @@ function frame(now){
     const e=1-Math.exp(-dt*5);m.x+=(m.tx-m.x)*e;m.y+=(m.ty-m.y)*e;
     if(fluidOK&&!idle)stir(dt); // the water has settled by then
   }else m.dx=m.dy=0;
-  clock=now/1000;paint();
+  clock=shelf.now=now/1000;paint();if(ready){let at=lifts.length;while(at&&!lifts[at-1])at--;shelf.tidy(at?at+1:phase().lift>0?1:0)}
   if(live&&(!idle||lift2>0))raf=requestAnimationFrame(frame);
 }
 const wake=()=>{if(!raf){prev=performance.now()-16;raf=requestAnimationFrame(frame)}};
@@ -566,14 +566,30 @@ function move(e){
   m.px=x;m.py=y;m.tx=x/W*2-1;m.ty=y/H*2-1;quiet=performance.now();wake();
 }
 function size(){scale=fit();if(fluidOK)pool();quiet=performance.now();if(gl)wake()}
-function texture(src,o={}){
-  const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
-  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,src);gl.generateMipmap(gl.TEXTURE_2D);
-  const w=o.repeat?gl.REPEAT:gl.CLAMP_TO_EDGE;gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,w);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,w);
-  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
-  const a=gl.getExtension('EXT_texture_filter_anisotropic');if(a)gl.texParameterf(gl.TEXTURE_2D,a.TEXTURE_MAX_ANISOTROPY_EXT,8);
-  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);return t;
-}
+const SMALL=Math.min(screen.width,screen.height)<700,ROOMY=(SMALL||matchMedia('(pointer:coarse)').matches?150:420)*1e6; // phones have little memory: a page that takes more is closed by the browser
+const shelf={all:new Map(),bytes:0,now:0,
+  put:(src,o={})=>({src,o,t:null,used:0,size:0,lazy:true}),
+  get(q){
+    q.used=this.now;if(q.t)return q.t;
+    let s=q.src,w=s.naturalWidth||s.width,h=s.naturalHeight||s.height;
+    if(SMALL&&w*h>3e6&&!q.o.repeat){const c=document.createElement('canvas');c.width=w=w>>1;c.height=h=h>>1;const x=c.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(s,0,0,w,h);s=c}
+    const t=q.t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,s);gl.generateMipmap(gl.TEXTURE_2D);
+    const r=q.o.repeat?gl.REPEAT:gl.CLAMP_TO_EDGE;gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,r);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,r);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+    const a=gl.getExtension('EXT_texture_filter_anisotropic');if(a)gl.texParameterf(gl.TEXTURE_2D,a.TEXTURE_MAX_ANISOTROPY_EXT,8);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);if(s!==q.src)s.width=s.height=0;
+    q.size=w*h*5.4;this.bytes+=q.size;return t;
+  },
+  open(){this.all=new Map();this.bytes=0;const all=this.all;return new Proxy({},{set(o,k,v){if(v&&v.lazy)all.set(k,v);else{all.delete(k);o[k]=v}return true},get:(o,k)=>{const q=all.get(k);return q?shelf.get(q):o[k]}})},
+  // which page a picture belongs to
+  page(k){const G=[/^(content|grid)$/,/^(next$|film)/,/^colour/,/^shapes/,/^outputs/,/^honour/,/^(interact|rig)/,/^device/,/^goods/,/^others/,/^(popup$|floor|paper|pop[0-9]|card|type)/,/^ideas/,/^(plans|planLabel|mark)/,/^room/,/^fair/,/^menu/,/^tape/,/^eden/];const i=G.findIndex(r=>r.test(k));return i<0?0:i},
+  tidy(at,moving){ // fetch one picture of the next page ahead of time, let go of what is far away
+    if(this.bytes>ROOMY){const old=[...this.all.values()].filter(q=>q.t&&this.now-q.used>1.2).sort((a,b)=>a.used-b.used);for(const q of old){if(this.bytes<ROOMY*.8)break;gl.deleteTexture(q.t);q.t=null;this.bytes-=q.size}}
+    if(this.bytes<ROOMY*.8)for(const d of[1,-1])for(const [k,q] of this.all)if(!q.t&&this.page(k)===at+d){this.get(q);return}
+  }
+};
+const texture=(src,o)=>shelf.put(src,o);
 // The installation, modelled from the reference render. Unit: the width of one box. z is up, 0 is the underside of the boxes.
 const rig={at:null,size:0,n:0,
   mesh(){
@@ -1437,7 +1453,7 @@ async function start(){
   quad=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,quad);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
   fluidOK=!!gl.getExtension('EXT_color_buffer_float')||!!gl.getExtension('EXT_color_buffer_half_float');
-  tex={};tex.zero=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex.zero);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4));gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+  tex=shelf.open();tex.zero=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex.zero);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4));gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
   size();
   const [c,g,n,k,q,u,v,z,w,y,j,pp,pf,ps,id,it,...s]=await Promise.all([SCENE.content,SCENE.grid.src,NEXT.src,COLOUR.src,SHAPES.src,OUTPUTS.src,HONOUR.src,INTERACT.src,DEVICE.src,GOODS.src,OTHERS.src,POPUP.photo,POPUP.floor.src,POPUP.sheet.src,IDEAS.src,IDEAS.time,...NEXT.obj.frames,...COLOUR.letters.map(x=>x.src),...SHAPES.letters.map(x=>x.src),...OUTPUTS.letters.map(x=>x.src),...HONOUR.letters.map(x=>x.src),...INTERACT.letters.map(x=>x.src),...DEVICE.letters.map(x=>x.src),...GOODS.letters.map(x=>x.src),...OTHERS.letters.map(x=>x.src),...POPUP.objects.map(x=>x.src),...POPUP.objects.map(x=>x.card.src),...POPUP.type.map(x=>x.src),...IDEAS.letters.map(x=>x.src),...PLANS.letters.map(x=>x.src),PLANS.label.src,...PLANS.marks.map(x=>x.src),ROOM.photo,ROOM.map,...ROOM.type.map(x=>x.src),FAIR.src,...MENU.photos,MENU.capsrc,...Object.values(MENU.cut).map(x=>x.src),TAPE.photo,TAPE.case,TAPE.cracks,TAPE.tile,TAPE.white.src,TAPE.dark.src,TAPE.cap.src,EDEN.L,EDEN.R,...Object.values(EDEN.cut).map(x=>x.src),...SCENE.shapes.map(x=>x.src)].map(pic));
   tex.content=texture(c);tex.next=texture(n);tex.colour=texture(k);tex.shapes=texture(q);tex.outputs=texture(u);tex.honour=texture(v);tex.interact=texture(z);tex.device=texture(w);tex.goods=texture(y);tex.others=texture(j);tex.popup=texture(pp);tex.floor=texture(pf);tex.paper=texture(ps);tex.ideas=texture(id);tex.ideasTime=texture(it);s.splice(0,CUTS.length).forEach((f,i)=>tex['film'+(i+1)]=texture(f));s.splice(0,COLOUR.letters.length).forEach((f,i)=>tex['colour'+i]=texture(f));const shapeImgs=s.splice(0,SHAPES.letters.length);shapeImgs.forEach((f,i)=>tex['shapes'+i]=texture(f));s.splice(0,OUTPUTS.letters.length).forEach((f,i)=>tex['outputs'+i]=texture(f));s.splice(0,HONOUR.letters.length).forEach((f,i)=>tex['honour'+i]=texture(f));s.splice(0,INTERACT.letters.length).forEach((f,i)=>tex['interact'+i]=texture(f));s.splice(0,DEVICE.letters.length).forEach((f,i)=>tex['device'+i]=texture(f));s.splice(0,GOODS.letters.length).forEach((f,i)=>tex['goods_'+GOODS.letters[i].id]=texture(f));s.splice(0,OTHERS.letters.length).forEach((f,i)=>tex['others'+i]=texture(f));for(const n of['pop','card'])s.splice(0,18).forEach((f,i)=>tex[n+i]=texture(f));s.splice(0,POPUP.type.length).forEach((f,i)=>tex['type'+i]=texture(f));s.splice(0,IDEAS.letters.length).forEach((f,i)=>tex['ideas'+i]=texture(f));s.splice(0,5).forEach((f,i)=>tex['plans'+i]=texture(f));tex.planLabel=texture(s.shift());s.splice(0,18).forEach((f,i)=>tex['mark'+i]=texture(f));tex.room=texture(s.shift());tex.roomMap=texture(s.shift());s.splice(0,8).forEach((f,i)=>tex['room'+i]=texture(f));tex.fair=texture(s.shift());for(const k of['menuL','menuR','menuCap',...Object.keys(MENU.cut).map(k=>'menu_'+k)])tex[k]=texture(s.shift());for(const k of['tapePhoto','tapeCase','tapeCracks','tapeTile','tape_white','tape_dark','tapeCap','edenL','edenR',...Object.keys(EDEN.cut).map(k=>'eden_'+k)])tex[k]=texture(s.shift());tex.grid=texture(g,{repeat:true});SCENE.shapes.forEach((x,i)=>tex[x.n]=texture(s[i]));
