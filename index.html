@@ -207,7 +207,7 @@ const view={y:scrollY,to:scrollY,moving:false,
   step(dt){this.to=scrollY;const d=this.to-this.y;if(calm.matches||Math.abs(d)<.4||Math.abs(d)>innerHeight*4)this.y=this.to;else this.y+=d*(1-Math.exp(-dt*(TOUCH?20:11)));this.moving=this.y!==this.to}};
 const glue={dir:1,last:scrollY,timer:0,touch:false,raf:0,from:null,flow:0,
   y:u=>(u+OPEN/ALL)*total,
-  spans(){const a=FADE+ROLL+REST,b=a+LIFT+FILM[0]+FILM[1]+43/ALL;return[[0,FADE+ROLL],[a,a+LIFT],...Array.from({length:17},(_,i)=>[b+i*TURN-LEAD,b+i*TURN+LIFT-LEAD]),[(HOME-OPEN)/ALL,(HOME+240-OPEN)/ALL],[-OPEN/ALL,(214-OPEN)/ALL],[-62/ALL,0]]},
+  spans(){const a=FADE+ROLL+REST,b=a+LIFT+FILM[0]+FILM[1]+43/ALL;return[[0,FADE+ROLL],[a,a+LIFT],...Array.from({length:17},(_,i)=>[b+i*TURN-LEAD-(i===13?EARLY:0),b+i*TURN+LIFT-LEAD]),[(HOME-OPEN)/ALL,(HOME+240-OPEN)/ALL],[-OPEN/ALL,(214-OPEN)/ALL],[-62/ALL,0]]},
   now(){const t=scrollY/total-OPEN/ALL;for(const [a,b] of this.spans())if(t>a+1e-6&&t<b-1e-6)return{a,b,k:(t-a)/(b-a)};return null},
   // where to come to rest after a page: close enough to the next one that the following swipe is felt at once
   ahead(b){let n=9;for(const [a] of this.spans())if(a>b-1e-6&&a<n)n=a;const gap=(n-b)*ALL;return b+(TOUCH&&gap>20?Math.min(38,gap-14):8)/ALL},
@@ -234,8 +234,15 @@ const glue={dir:1,last:scrollY,timer:0,touch:false,raf:0,from:null,flow:0,
     addEventListener('scroll',()=>{const d=scrollY-this.last;this.last=scrollY;if(Math.abs(d)>1&&!this.raf)this.flow=performance.now();if(this.raf)return;if(d)this.dir=d>0?1:-1;wait()},{passive:true});
   }
 };
+// The leaf from the market poster to the menus: it used to need almost a whole screen of scrolling before the paper visibly moved.
+// It now starts EARLY sooner and lifts at once; from half way on it follows the scroll exactly as before.
+const EARLY=35/ALL,leafed=u=>{
+  const q=(u+EARLY)*ALL;if(q<=0)return 0;if(q>=130)return clamp(u/LIFT);
+  const K=[[0,0,.08],[4,.22,.0045],[32,.285,.0017],[65,.335,.0018],[98,.4,.0026],[130,.5,1/190]];let i=0;while(q>K[i+1][0])i++;
+  const [a,y,m]=K[i],[b,z,n]=K[i+1],d=b-a,t=(q-a)/d,s=1-t;return y*(1+2*t)*s*s+m*d*t*s*s+z*t*t*(3-2*t)-n*d*t*t*s;
+};
 const phase=()=>{const t=clamp(view.y/total)-OPEN/ALL;return{fade:clamp(t/FADE),roll:clamp((t-FADE)/ROLL),lift:clamp((t-FADE-ROLL-REST)/LIFT),film:clamp((t-FADE-ROLL-REST-LIFT-FILM[0])/FILM[1])*LEN,
-  ...(u=>({lift2:clamp(u/LIFT),lifts:[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16].map(i=>clamp((u-i*TURN+LEAD)/LIFT))}))(t-FADE-ROLL-REST-LIFT-FILM[0]-FILM[1]-43/ALL)}};
+  ...(u=>({lift2:clamp(u/LIFT),lifts:[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16].map(i=>i===13?leafed(u-i*TURN+LEAD):clamp((u-i*TURN+LEAD)/LIFT))}))(t-FADE-ROLL-REST-LIFT-FILM[0]-FILM[1]-43/ALL)}};
 let tex={},ready=false,W=1,H=1,dpr=1,raf=0,quiet=0,prev=0;
 let sharp=TOUCH?1.75:2,pace=16,eased=0,snapped=false,skip=false;
 const m={x:0,y:0,tx:0,ty:0,px:null,py:null,dx:0,dy:0};
