@@ -7,8 +7,8 @@
 <style>
 html{background:#fff;color-scheme:light;scrollbar-width:none;overscroll-behavior:none}
 html::-webkit-scrollbar{display:none}
-body{margin:0;background:#fff;height:5630vh}
-@media(pointer:coarse){body{height:3971vh}} /* a page is one swipe */
+body{margin:0;background:#fff;height:5540vh}
+@media(pointer:coarse){body{height:3908vh}} /* a page is one swipe */
 #stage{position:fixed;inset:0;overflow:hidden;pointer-events:none;user-select:none}
 #stage img,#stage .say{position:absolute;left:0;top:0;display:block;max-width:none;will-change:transform}
 html{-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
@@ -127,7 +127,7 @@ function layout(){
     p.edge=p.px<3||p.py<3||p.px+w>vw-3||p.py+h>vh-3; // cut by the window's edge: these stay put
   }
   total=Math.max(1,document.documentElement.scrollHeight-(TOUCH?Math.max(tallest,window.innerHeight):window.innerHeight));
-  range=total*240/5530; // first 240vh: the explosion, same distance as before
+  range=total*240/5440; // first 240vh: the explosion, same distance as before
   last=-1;draw();
 }
 // Before it bursts, the collage makes a little room around the pointer, then settles back exactly.
@@ -195,7 +195,7 @@ const EDEN={"L": "data:image/webp;base64,UklGRvq8AgBXRUJQVlA4IO68AgCwdQedASokAyk
 // 190vh the cover lifts like a curtain, then the stacking film plays and 43vh at rest,
 // 190vh that page lifts the same way, 60vh at rest on the colour and type page,
 // and the same again for each page after it.
-const OPEN=390,HOME=5260,ALL=5530,TURN=250/ALL,FADE=70/ALL,ROLL=170/ALL,REST=40/ALL,LIFT=190/ALL,LEAD=25/ALL,
+const OPEN=300,HOME=5170,ALL=5440,TURN=250/ALL,FADE=70/ALL,ROLL=170/ALL,REST=40/ALL,LIFT=190/ALL,LEAD=25/ALL,
   FILM=[-38/ALL,185/ALL],CUTS=[4,8,14,18,24,42,46,50,54],LEN=60, // the film's own cut points, in its 30 fps frames; it starts just before the curtain is gone
   PW=841.89,PH=595.276,D=3.2;
 const cv=document.getElementById('page'),gl=cv.getContext('webgl2',{alpha:false,antialias:true,powerPreference:'high-performance'});
@@ -211,15 +211,16 @@ const glue={dir:1,last:scrollY,timer:0,touch:false,raf:0,from:null,flow:0,
   now(){const t=scrollY/total-OPEN/ALL;for(const [a,b] of this.spans())if(t>a+1e-6&&t<b-1e-6)return{a,b,k:(t-a)/(b-a)};return null},
   // where to come to rest after a page: close enough to the next one that the following swipe is felt at once
   ahead(b){let n=9;for(const [a] of this.spans())if(a>b-1e-6&&a<n)n=a;const gap=(n-b)*ALL;return b+(TOUCH&&gap>20?Math.min(38,gap-14):8)/ALL},
+  back(a,n){return Math.abs(a)<1e-6?-68/ALL:a-n/ALL},
   rest(){ // the hand has stopped
     this.timer=0;if(this.touch||this.raf)return;const s=this.now(),down=TOUCH&&this.from!==null?scrollY>this.from:this.dir>0;
     if(TOUCH&&scrollY>2&&scrollY<range*.1&&this.from!==null&&this.from<range*.1){this.glide(0);return}
     if(!s)return;
-    if(TOUCH&&s.a>-1e-9&&s.a<(HOME-OPEN)/ALL-1e-6){ // a finger that only slipped a little stays on its page; a real swipe turns it
+    const leaving=Math.abs(s.b)<1e-6;if(TOUCH&&s.a>-63/ALL&&s.a<(HOME-OPEN)/ALL-1e-6){ // a finger that only slipped a little stays on its page; a real swipe turns it
       const slip=this.from!==null&&Math.abs(scrollY-this.from)<130;
-      const on=down?(slip?s.k>.62:s.k>.2):!(slip?s.k<.38:s.k<.8);this.glide(on?this.y(this.ahead(s.b)):this.y(s.a-(down?10:4)/ALL));return;
+      const on=down?(slip?s.k>.62:s.k>.2||Math.abs(s.a)<1e-6&&this.from<this.y(0)):!(slip?s.k<.38:s.k<.8);this.glide(this.y(on?this.ahead(leaving?FADE+ROLL:s.b):this.back(s.a,down?10:4)),leaving&&on?1000:0);return;
     }
-    if(this.dir>0&&s.k>.72)this.glide(this.y(s.b+8/ALL));else if(this.dir<0&&s.k<.28)this.glide(this.y(s.a-4/ALL));
+    if(this.dir>0&&s.k>.72&&!leaving)this.glide(this.y(s.b+8/ALL));else if(this.dir<0&&s.k<.28)this.glide(this.y(this.back(s.a,4)));
   },
   glide(y1,ms){
     this.stop();y1=clamp(y1,0,total);const y0=scrollY,t0=performance.now(),T=calm.matches?1:ms||clamp(Math.abs(y1-y0)/innerHeight*900,260,620);
