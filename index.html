@@ -10,6 +10,7 @@ html::-webkit-scrollbar{display:none}
 body{margin:0;background:#fff;height:5480vh}
 #stage{position:fixed;inset:0;overflow:hidden;pointer-events:none;user-select:none}
 #stage img{position:absolute;left:0;top:0;display:block;max-width:none;will-change:transform}
+html{-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
 #page{position:fixed;inset:0;width:100%;height:100%;display:block;visibility:hidden;touch-action:pan-y}
 #go,#code{position:fixed;display:none;cursor:pointer}
 #go:focus-visible,#code:focus-visible{outline:2px solid #2563eb;outline-offset:4px}
@@ -86,6 +87,12 @@ body{margin:0;background:#fff;height:5480vh}
 // data-b: landscape arrangement x,y,w,h. data-p: portrait arrangement x,y,size,stacking order.
 const WIDE={x:100,y:100,w:3640,h:2020},TALL={x:0,y:0,w:2000,h:3500};
 const clamp01=v=>Math.min(1,Math.max(0,v));
+const TOUCH=matchMedia('(pointer:coarse)').matches;
+// On phones the address bar comes and goes while scrolling. The length of the page is measured against the largest window, and the layout waits until the finger is off.
+const tallest=(()=>{const d=document.createElement('div');d.style.cssText='position:fixed;top:0;height:100vh;height:100lvh;visibility:hidden';document.body.append(d);const h=d.offsetHeight;d.remove();return h})();
+const settled=f=>{let w=innerWidth,t=0,touch=false;const go=()=>{if(touch)return;clearTimeout(t);t=setTimeout(()=>{t=0;w=innerWidth;f()},260)};let due=false;
+  if(TOUCH){addEventListener('touchstart',()=>{touch=true},{passive:true});for(const k of['touchend','touchcancel'])addEventListener(k,()=>{touch=false;if(due){due=false;go()}},{passive:true});addEventListener('scroll',()=>{if(t&&!touch)go()},{passive:true})}
+  addEventListener('resize',()=>{if(!TOUCH||innerWidth!==w){w=innerWidth;f()}else if(touch)due=true;else go()})};
 const stage=document.getElementById('stage');
 const parts=[...stage.children].map((el,i)=>{
   const [x,y,w,h]=el.dataset.b.split(',').map(Number);
@@ -111,17 +118,19 @@ function layout(){
     p.vx=dx*t;p.vy=dy*t;p.hw=w/2;p.hh=h/2;
     p.edge=p.px<3||p.py<3||p.px+w>vw-3||p.py+h>vh-3; // cut by the window's edge: these stay put
   }
-  total=Math.max(1,document.documentElement.scrollHeight-window.innerHeight);
+  total=Math.max(1,document.documentElement.scrollHeight-(TOUCH?Math.max(tallest,window.innerHeight):window.innerHeight));
   range=total*240/5380; // first 240vh: the explosion, same distance as before
   last=-1;draw();
 }
 // Before it bursts, the collage makes a little room around the pointer, then settles back exactly.
-const poke={x:0,y:0,in:false,raf:0};
+const poke={x:0,y:0,in:false,raf:0,lx:0,ly:0};
+function lean(x,y){if(last<.25&&Math.abs(x-poke.lx)+Math.abs(y-poke.ly)>.01){poke.lx=x;poke.ly=y;poked()}}
 function nudge(){
   poke.raf=0;const k=Math.max(0,1-last/.25),R=Math.min(innerWidth,innerHeight)*.24;let busy=false;
   for(const p of parts){
     let gx=0,gy=0,gr=0;
     if(poke.in&&k&&!p.edge){const x=p.px+p.hw-poke.x,y=p.py+p.hh-poke.y,l=Math.hypot(x,y)||1,f=Math.exp(-l*l/(R*R))*R*.13*k*Math.min(1,l/40);gx=x/l*f;gy=y/l*f;gr=(x>0?1:-1)*f*.16}
+    if(k&&!p.edge){const d=k*R*.075*(.35+p.grow*2.2);gx+=poke.lx*d;gy+=poke.ly*d;gr+=poke.lx*k*2.5*Math.sign(p.spin)}
     p.ox+=(gx-p.ox)*.14;p.oy+=(gy-p.oy)*.14;p.or+=(gr-p.or)*.14;
     if(Math.abs(gx-p.ox)+Math.abs(gy-p.oy)+Math.abs(gr-p.or)<.04){p.ox=gx;p.oy=gy;p.or=gr}else busy=true;
   }
@@ -129,7 +138,8 @@ function nudge(){
 }
 const poked=()=>{if(!poke.raf&&last<1&&!matchMedia('(prefers-reduced-motion:reduce)').matches)poke.raf=requestAnimationFrame(nudge)};
 addEventListener('pointermove',e=>{if(e.pointerType==='touch')return;poke.x=e.clientX;poke.y=e.clientY;poke.in=true;poked()},{passive:true});
-document.documentElement.addEventListener('pointerleave',()=>{poke.in=false;poked()});
+document.documentElement.addEventListener('pointerleave',e=>{if(e.pointerType==='touch')return;poke.in=false;poked()});
+if(TOUCH){const at=e=>{poke.x=e.touches[0].clientX;poke.y=e.touches[0].clientY;poke.in=true;poked()};addEventListener('touchstart',at,{passive:true});addEventListener('touchmove',at,{passive:true});for(const k of['touchend','touchcancel'])addEventListener(k,()=>{setTimeout(()=>{poke.in=false;poked()},k==='touchend'?260:0)},{passive:true})}
 // Otherwise the picture depends on scroll position alone: no timers, no easing over time.
 function draw(){
   const u=window.scrollY/range,t=u<2?clamp01(u):1-clamp01(u-5110/240); // the way back is the explosion, run backwards
@@ -142,7 +152,7 @@ function draw(){
 }
 let queued=false;
 addEventListener('scroll',()=>{if(!queued){queued=true;requestAnimationFrame(()=>{queued=false;draw()})}},{passive:true});
-addEventListener('resize',layout);
+settled(layout);
 layout();
 // The end looks exactly like the beginning, so scrolling on from it starts again from the top.
 {
@@ -186,6 +196,7 @@ const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x)),smooth=x=>{x=clamp(x);return 
 const phase=()=>{const t=clamp(scrollY/total)-240/ALL;return{fade:clamp(t/FADE),roll:clamp((t-FADE)/ROLL),lift:clamp((t-FADE-ROLL-REST)/LIFT),film:clamp((t-FADE-ROLL-REST-LIFT-FILM[0])/FILM[1])*LEN,
   ...(u=>({lift2:clamp(u/LIFT),lifts:[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16].map(i=>clamp((u-i*TURN)/LIFT))}))(t-FADE-ROLL-REST-LIFT-FILM[0]-FILM[1]-43/ALL)}};
 let tex={},ready=false,W=1,H=1,dpr=1,raf=0,quiet=0,prev=0;
+let sharp=TOUCH?1.75:2,pace=16,eased=0,snapped=false,skip=false;
 const m={x:0,y:0,tx:0,ty:0,px:null,py:null,dx:0,dy:0};
 
 const VS=`#version 300 es
@@ -302,7 +313,7 @@ const mul=(M,v)=>M.map(r=>r[0]*v[0]+r[1]*v[1]+r[2]*v[2]);
 function inv3(a,b,c,d,e,f,g,h,i){const A=e*i-f*h,B=f*g-d*i,C=d*h-e*g,q=1/(a*A+b*B+c*C);return[A*q,B*q,C*q,(c*h-b*i)*q,(a*i-c*g)*q,(b*g-a*h)*q,(b*f-c*e)*q,(c*d-a*f)*q,(a*e-b*d)*q]}
 function fit(){
   const s=Math.min(innerWidth/PW,innerHeight/PH);
-  dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);
+  dpr=Math.min(devicePixelRatio||1,sharp);W=innerWidth;H=innerHeight;cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);
   return s;
 }
 let scale=1;
@@ -488,6 +499,10 @@ function link(on){ // the model is a link once its page is at rest
   go.style.display=on?'block':'none';if(!on||!rig.at)return;
   const r=rig.size*H/2;Object.assign(go.style,{left:W/2+rig.at[0]*H/2-r*1.45+'px',top:H/2+rig.at[1]*H/2-r*1.5+'px',width:r*2.9+'px',height:r*3+'px'});
 } // in page order, after the cover
+function snap(key,to,draw){
+  weave();snapped=true;if(TOUCH&&cloth.key===key)return;cloth.key=key;to(cloth.ms);gl.clear(gl.COLOR_BUFFER_BIT);draw();
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER,cloth.ms);gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,cloth.fb);gl.blitFramebuffer(0,0,cloth.w,cloth.h,0,0,cloth.w,cloth.h,gl.COLOR_BUFFER_BIT,gl.NEAREST);
+}
 function paint(){
   const {fade,roll,lift,film,lifts}=phase(),on=fade>0;
   const home=lifts[16]>=1;let top=lifts.length;while(top&&!lifts[top-1])top--;
@@ -510,8 +525,7 @@ function paint(){
   }
   // the exhibition ends here: its last page is crumpled up and rolls off to the left
   if(lifts[8]>0&&lifts[8]<1){
-    weave();to(cloth.ms);gl.clear(gl.COLOR_BUFFER_BIT);others(1);
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,cloth.ms);gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,cloth.fb);gl.blitFramebuffer(0,0,cloth.w,cloth.h,0,0,cloth.w,cloth.h,gl.COLOR_BUFFER_BIT,gl.NEAREST);
+    snap('others(1)',to,()=>others(1));
     to(null);gl.clear(gl.COLOR_BUFFER_BIT);popup.draw(lifts[8]);ball.draw(lifts[8]);return;
   }
   // the printed sheet on the table comes up and turns into the next page
@@ -523,40 +537,37 @@ function paint(){
   if(lifts[11]>0&&lifts[11]<1){ // plan three opens onto the room
     weave();to(cloth.fb);gl.clear(gl.COLOR_BUFFER_BIT);room.draw(lifts[11]);to(null);gl.clear(gl.COLOR_BUFFER_BIT);plans.lit[0].fill(9);plans.pick=-1;plans.draw(1);room.open(lifts[11]);return}
   if(lifts[12]>0&&lifts[12]<1){ // the room is crumpled up as well and rolls off to the left
-    weave();to(cloth.ms);gl.clear(gl.COLOR_BUFFER_BIT);room.draw(1);
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,cloth.ms);gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,cloth.fb);gl.blitFramebuffer(0,0,cloth.w,cloth.h,0,0,cloth.w,cloth.h,gl.COLOR_BUFFER_BIT,gl.NEAREST);
+    snap('room.draw(1)',to,()=>room.draw(1));
     to(null);fair.draw(lifts[12]);ball.draw(lifts[12]);return}
   if(lifts[13]>0&&lifts[13]<1){book.turn(lifts[13],()=>fair.draw(1),()=>menu.draw(lifts[13]),to);return} // turned like a leaf of the menu
   if(lifts[14]>0&&lifts[14]<1){ // the menu turns over and becomes the sleeve
-    weave();to(cloth.ms);menu.draw(1);
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,cloth.ms);gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,cloth.fb);gl.blitFramebuffer(0,0,cloth.w,cloth.h,0,0,cloth.w,cloth.h,gl.COLOR_BUFFER_BIT,gl.NEAREST);
+    snap('menu.draw(1)',to,()=>menu.draw(1));
     to(null);tape.draw(lifts[14]);return}
   if(lifts[15]>0&&lifts[15]<1){ // the cassette page opens like a gate
-    weave();to(cloth.ms);tape.draw(1);
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,cloth.ms);gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,cloth.fb);gl.blitFramebuffer(0,0,cloth.w,cloth.h,0,0,cloth.w,cloth.h,gl.COLOR_BUFFER_BIT,gl.NEAREST);
+    snap('tape.draw(1)',to,()=>tape.draw(1));
     to(null);eden.draw(lifts[15]);eden.gate(lifts[15]);return}
   if(lifts[16]>0){
-    weave();to(cloth.ms);eden.draw(1);
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,cloth.ms);gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,cloth.fb);gl.blitFramebuffer(0,0,cloth.w,cloth.h,0,0,cloth.w,cloth.h,gl.COLOR_BUFFER_BIT,gl.NEAREST);
+    snap('eden.draw(1)',to,()=>eden.draw(1));
     to(null);gl.clearColor(1,1,1,1);gl.clear(gl.COLOR_BUFFER_BIT);gl.clearColor(0,0,0,1);ball.draw(lifts[16]);return}
   let k=lifts.length;while(k&&!lifts[k-1])k--;
   const [front,back,up]=k?[()=>deck[k-1](1),()=>deck[k](lifts[k-1]),lifts[k-1]]:[()=>cover(1,1),()=>next(lift,film),lift];
   if(up<1){
-    weave();to(cloth.ms);gl.clear(gl.COLOR_BUFFER_BIT);front();
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,cloth.ms);gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,cloth.fb);
-    gl.blitFramebuffer(0,0,cloth.w,cloth.h,0,0,cloth.w,cloth.h,gl.COLOR_BUFFER_BIT,gl.NEAREST);
+    snap('curtain'+k,to,front);
   }
   to(null);gl.clear(gl.COLOR_BUFFER_BIT);back();
   if(up<1){over();run('curtain',{A:cloth.t,lift:up,res:[W,H]})}
 }
 function frame(now){
-  raf=0;const dt=clamp((now-prev)/1000,.004,.034);prev=now;
+  raf=0;
+  const rest=TOUCH&&ready&&now-quiet>2500&&!snapped;if(rest&&(skip=!skip)){raf=requestAnimationFrame(frame);return} // nothing is being touched: half the frames will do
+  if(TOUCH&&ready&&!rest&&now-prev<120){pace+=(now-prev-pace)*.06;if(pace>25&&now-eased>1500&&sharp>1.5){sharp-=.25;eased=now;pace=16;scale=fit()}} // too slow for this phone: a slightly coarser picture
+  const dt=clamp((now-prev)/1000,.004,.034);prev=now;if(TOUCH)hand.tick(now);
   const {roll,lift2,lifts}=phase(),idle=now-quiet>=3500,live=roll>.35&&lifts[16]<1&&ready&&!calm.matches;
   if(live){
     const e=1-Math.exp(-dt*5);m.x+=(m.tx-m.x)*e;m.y+=(m.ty-m.y)*e;
     if(fluidOK&&!idle)stir(dt); // the water has settled by then
   }else m.dx=m.dy=0;
-  clock=shelf.now=now/1000;paint();if(ready){let at=lifts.length;while(at&&!lifts[at-1])at--;shelf.tidy(at?at+1:phase().lift>0?1:0)}
+  clock=shelf.now=now/1000;snapped=false;paint();if(!snapped&&cloth)cloth.key=null;if(ready){let at=lifts.length;while(at&&!lifts[at-1])at--;shelf.tidy(at?at+1:phase().lift>0?1:0)}
   if(live&&(!idle||lift2>0))raf=requestAnimationFrame(frame);
 }
 const wake=()=>{if(!raf){prev=performance.now()-16;raf=requestAnimationFrame(frame)}};
@@ -567,18 +578,18 @@ function move(e){
 }
 function size(){scale=fit();if(fluidOK)pool();quiet=performance.now();if(gl)wake()}
 const SMALL=Math.min(screen.width,screen.height)<700,ROOMY=(SMALL||matchMedia('(pointer:coarse)').matches?150:420)*1e6; // phones have little memory: a page that takes more is closed by the browser
-const shelf={all:new Map(),bytes:0,now:0,
+const shelf={all:new Map(),bytes:0,now:0,busy:0,
   put:(src,o={})=>({src,o,t:null,used:0,size:0,lazy:true}),
   get(q){
     q.used=this.now;if(q.t)return q.t;
-    let s=q.src,w=s.naturalWidth||s.width,h=s.naturalHeight||s.height;
-    if(SMALL&&w*h>3e6&&!q.o.repeat){const c=document.createElement('canvas');c.width=w=w>>1;c.height=h=h>>1;const x=c.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(s,0,0,w,h);s=c}
+    let s=q.src,w=s.naturalWidth||s.width,h=s.naturalHeight||s.height;const b=q.bmp;q.bmp=null;q.wait=0;
+    if(b){s=b;w=b.width;h=b.height}else if(SMALL&&w*h>3e6&&!q.o.repeat){const c=document.createElement('canvas');c.width=w=w>>1;c.height=h=h>>1;const x=c.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(s,0,0,w,h);s=c}
     const t=q.t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,s);gl.generateMipmap(gl.TEXTURE_2D);
     const r=q.o.repeat?gl.REPEAT:gl.CLAMP_TO_EDGE;gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,r);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,r);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
-    const a=gl.getExtension('EXT_texture_filter_anisotropic');if(a)gl.texParameterf(gl.TEXTURE_2D,a.TEXTURE_MAX_ANISOTROPY_EXT,8);
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);if(s!==q.src)s.width=s.height=0;
+    const a=gl.getExtension('EXT_texture_filter_anisotropic');if(a)gl.texParameterf(gl.TEXTURE_2D,a.TEXTURE_MAX_ANISOTROPY_EXT,TOUCH?2:8);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);if(b)b.close();else if(s!==q.src)s.width=s.height=0;
     q.size=w*h*5.4;this.bytes+=q.size;return t;
   },
   open(){this.all=new Map();this.bytes=0;const all=this.all;return new Proxy({},{set(o,k,v){if(v&&v.lazy)all.set(k,v);else{all.delete(k);o[k]=v}return true},get:(o,k)=>{const q=all.get(k);return q?shelf.get(q):o[k]}})},
@@ -586,7 +597,12 @@ const shelf={all:new Map(),bytes:0,now:0,
   page(k){const G=[/^(content|grid)$/,/^(next$|film)/,/^colour/,/^shapes/,/^outputs/,/^honour/,/^(interact|rig)/,/^device/,/^goods/,/^others/,/^(popup$|floor|paper|pop[0-9]|card|type)/,/^ideas/,/^(plans|planLabel|mark)/,/^room/,/^fair/,/^menu/,/^tape/,/^eden/];const i=G.findIndex(r=>r.test(k));return i<0?0:i},
   tidy(at,moving){ // fetch one picture of the next page ahead of time, let go of what is far away
     if(this.bytes>ROOMY){const old=[...this.all.values()].filter(q=>q.t&&this.now-q.used>1.2).sort((a,b)=>a.used-b.used);for(const q of old){if(this.bytes<ROOMY*.8)break;gl.deleteTexture(q.t);q.t=null;this.bytes-=q.size}}
-    if(this.bytes<ROOMY*.8)for(const d of[1,-1])for(const [k,q] of this.all)if(!q.t&&this.page(k)===at+d){this.get(q);return}
+for(const q of this.all.values())if(q.bmp){this.get(q);return} // one a frame
+    if(this.bytes<ROOMY*.8)for(const d of[0,1,-1,2])for(const [k,q] of this.all)if(!q.t&&!q.wait&&this.page(k)===at+d){
+      if(this.busy>1)return;if(!window.createImageBitmap||!(q.src instanceof HTMLImageElement)||q.bad){this.get(q);return}
+      const w=q.src.naturalWidth,h=q.src.naturalHeight,o={premultiplyAlpha:'premultiply'};if(SMALL&&w*h>3e6&&!q.o.repeat)Object.assign(o,{resizeWidth:w>>1,resizeHeight:h>>1,resizeQuality:'high'});
+      q.wait=1;this.busy++;createImageBitmap(q.src,o).then(b=>{this.busy--;if(q.t||!q.wait)b.close();else q.bmp=b;wake()},()=>{this.busy--;q.wait=0;q.bad=true;wake()});return;
+    }
   }
 };
 const texture=(src,o)=>shelf.put(src,o);
@@ -1166,7 +1182,7 @@ in vec2 p;uniform vec2 P[4],win;out vec2 uv;void main(){uv=p*.5+.5;vec2 a=mix(mi
     const PH0=594.41,asp=W/H,full=841.95/PH0,s=Math.min(W/PW,H/PH);
     if(asp>=full){const k=W/841.95,sh=H/k,slack=PH0-sh,f=m.y<0?lerp(.42,0,smooth(-m.y)):lerp(.42,1,smooth(m.y));return{p:[[0,0,W,H,0,slack*f,841.95,sh]],band:0,s,veil:.12+.5*f}}
     // squarer windows: the ceiling and the floor run on a little, so the photograph fills the window without losing its sides
-    const h=W/full;if(asp>.62){const e=Math.min(45,(841.95/asp-PH0)/2),sh=PH0+2*e,sw=Math.min(841.95,sh*asp);return{p:[[0,0,W,H,(841.95-sw)*(.5+.5*m.x),-e,sw,sh]],band:0,s,ext:e,veil:.38*e/45}};
+    const h=W/full;if(asp>.62){const e=Math.min(45,(841.95/asp-PH0)/2),sh=PH0+2*e,sw=Math.min(841.95,sh*asp);return{p:[[0,0,W,H,(841.95-sw)*clamp(.5+.5*m.x),-e,sw,sh]],band:0,s,ext:e,veil:.38*e/45}};
     // phones: the whole room, and under it the half with the projection, large enough to read
     const h2=H-h-3,sw=Math.min(406,PH0*W/h2);return{p:[[0,0,W,h,0,0,841.95,PH0],[0,H-h2,W,h2,435.9,PH0-sw*h2/W,sw,sw*h2/W]],band:0,s};
   },
@@ -1289,7 +1305,7 @@ void main(){float x=p.x*.5+.5,X=0.,Z=0.;for(int i=0;i<16;i++){float h=bend((floa
   },
   turn(t,front,back,to){
     weave();const two=this.second(),shot=(f,{ms,fb})=>{to(ms);f();gl.bindFramebuffer(gl.READ_FRAMEBUFFER,ms);gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,fb);gl.blitFramebuffer(0,0,cloth.w,cloth.h,0,0,cloth.w,cloth.h,gl.COLOR_BUFFER_BIT,gl.NEAREST)};
-    shot(back,two);shot(front,cloth);to(null);gl.clear(gl.COLOR_BUFFER_BIT);gl.disable(gl.BLEND);run('under',{A:cloth.t,B:two.t,t});
+    shot(back,two);snapped=true;if(!TOUCH||cloth.key!=='book'){shot(front,cloth);cloth.key='book'}to(null);gl.clear(gl.COLOR_BUFFER_BIT);gl.disable(gl.BLEND);run('under',{A:cloth.t,B:two.t,t});
     gl.enable(gl.DEPTH_TEST);gl.depthMask(true);gl.clearDepth(1);gl.clear(gl.DEPTH_BUFFER_BIT);gl.bindVertexArray(goods.vao);run('leaf',{A:cloth.t,B:two.t,t,asp:W/H},undefined,goods.n);gl.bindVertexArray(null);gl.disable(gl.DEPTH_TEST);
   }
 };
@@ -1445,6 +1461,56 @@ in vec2 p;uniform vec2 P[4],win;out vec2 u;void main(){u=p*.5+.5;vec2 a=mix(mix(
       const g=t>=1?1:smooth((t-.74)/.2);bit('bird',R,.55,1,x-420*(1-g)*0,y-60*Math.sin(Math.PI*g)*(t<1)-520*(1-g),a,sx,sy,g>0?1:0)}
   }
 };
+// Phones have no hovering pointer. A finger that rests or slides is one; so is the tilt of the phone; a shake sets the whole page off.
+const hand={until:0,down:0,sx:0,sy:0,moved:0,last:-9999,tapped:-9999,asked:false,on:false,g:{x:0,y:0},base:null,time:0,ghost:false,shook:0,
+  point(t){
+    const y=t.clientY*H/innerHeight,e={clientX:t.clientX,clientY:y,pointerType:'touch'};goods.move(e);
+    [play.P.x,play.P.y]=play.pos(e);if(!play.P.in)Object.assign(play.S,{x:play.P.x,y:play.P.y});play.P.in=true;
+    if(!this.on){m.tx=clamp(e.clientX/W*2-1,-1,1);m.ty=clamp(y/H*2-1,-1,1)}quiet=performance.now();wake();return e;
+  },
+  start(e){const t=e.touches[0];this.down=performance.now();this.sx=t.clientX;this.sy=t.clientY;this.moved=e.touches.length>1?99:0;this.until=Infinity;this.ghost=false;this.point(t)},
+  slide(e){const t=e.touches[0];this.moved=Math.max(this.moved,Math.hypot(t.clientX-this.sx,t.clientY-this.sy));this.point(t)},
+  end(e){
+    const now=performance.now();this.until=now+(this.moved>10?500:1800);if(e.type==='touchcancel'||this.moved>10||now-this.down>600)return;
+    this.tapped=now;this.ask();if(e.target.closest&&e.target.closest('a'))return;
+    const p=this.point({clientX:this.sx,clientY:this.sy});goods.press(p);play.click(p);
+  },
+  ask(){ // iPhones only hand over the motion sensors after a tap and a yes
+    if(this.asked)return;this.asked=true;const go=()=>this.listen(),A=window.DeviceOrientationEvent,B=window.DeviceMotionEvent;
+    if(A&&A.requestPermission){const q=[A.requestPermission()];if(B&&B.requestPermission)q.push(B.requestPermission());Promise.all(q).then(r=>{if(r[0]==='granted')go()}).catch(()=>{})}
+  },
+  listen(){
+    this.a=this.a||(e=>{if(e.beta===null||e.gamma===null)return;this.tilt(e.beta*Math.PI/180,e.gamma*Math.PI/180)});
+    this.b=this.b||(e=>{const a=e.acceleration;if(!a||a.x===null)return;const now=performance.now();if(Math.hypot(a.x,a.y,a.z)>15&&now-this.shook>1300){this.shook=now;this.shake()}});
+    for(const [k,f] of[['deviceorientation',this.a],['devicemotion',this.b]]){removeEventListener(k,f);addEventListener(k,f)}
+  },
+  tilt(b,g){ // the direction of gravity, measured from how the phone has been held for the last few seconds
+    if(calm.matches)return;const now=performance.now(),dt=clamp((now-this.time)/1000,0,.1);this.time=now;
+    let x=Math.asin(clamp(Math.cos(b)*Math.sin(g),-1,1)),y=Math.atan2(Math.sin(b),Math.cos(b)*Math.cos(g));
+    const a=(screen.orientation&&screen.orientation.angle)||0;if(a===90)[x,y]=[y,-x];else if(a===270)[x,y]=[-y,x];
+    if(!this.base){this.base=[x,y];return}const k=1-Math.exp(-dt/5),near=d=>Math.atan2(Math.sin(d),Math.cos(d)),dx=near(x-this.base[0]),dy=near(y-this.base[1]);
+    this.base[0]+=dx*k;this.base[1]+=dy*k;const X=clamp(dx/.3,-1.5,1.5),Y=clamp(dy/.3,-1.5,1.5),still=Math.hypot(X-this.g.x,Y-this.g.y)<.012;
+    if(still)return;this.g.x+=(X-this.g.x)*.35;this.g.y+=(Y-this.g.y)*.35;this.on=true;lean(this.g.x,this.g.y);m.tx=this.g.x;m.ty=this.g.y;quiet=now;if(scrollY>10)wake();
+  },
+  tick(now){
+    if(now<this.until)return;const {x,y}=this.g,far=Math.hypot(x,y),P=play.P;
+    if(this.on&&far>(this.ghost?.12:.22)){ // tilted: the pointer rolls to the lower side
+      const e={clientX:W*(.5+.42*clamp(x,-1.1,1.1)),clientY:H*(.5+.4*clamp(y,-1.1,1.1))};goods.move(e);[P.x,P.y]=play.pos(e);if(!P.in)Object.assign(play.S,{x:P.x,y:P.y});P.in=true;this.ghost=true;
+    }else if(P.in){P.in=false;this.ghost=false;goods.leave();if(!this.on)m.tx=m.ty=0}
+  },
+  shake(){
+    const p=play.page;if(!p)return;quiet=performance.now();wake();const r=Math.random;
+    for(const o of play.list){const q=play.get(o.k);if(o.kind==='small'){if(!q.t)q.d=.01+r()*.5}else if(o.kind!=='tube'&&o.kind!=='tape')q.w+=(r()<.5?-1:1)*(4+3*r());if(o.kind==='thing')q.t=1}
+    if(p==='goods'){goods.hop(0,1);goods.hop(1,.8);goods.pop(20)}
+    else if(p==='ideas'){ideas.send(0);ideas.send(1)}
+    else if(p==='plans')plans.send(0);
+    else if(p==='room')room.flip(r()*4|0);
+    else if(p==='fair'){fair.boost.forEach(b=>b.forEach((v,i)=>{if(r()<.4)b[i]=1}));fair.drops=[[1318,605,clock]]}
+    else if(p==='menu'){menu.tap('jiu0');menu.tap('glass');play.get('menu_imp').t=1}
+    else if(p==='tape')tape.tap('white');
+    else if(p==='eden'){eden.tap('hog');eden.tap('bird');eden.tap('note')}
+  }
+};
 const pic=src=>new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src=src});
 async function start(){
   cloth=null;
@@ -1452,7 +1518,7 @@ async function start(){
   prog.piece=build(VP,FS.piece);
   quad=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,quad);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
-  fluidOK=!!gl.getExtension('EXT_color_buffer_float')||!!gl.getExtension('EXT_color_buffer_half_float');
+  book.pages=null;fluidOK=!TOUCH&&!!gl.getExtension('EXT_color_buffer_float')||!TOUCH&&!!gl.getExtension('EXT_color_buffer_half_float');
   tex=shelf.open();tex.zero=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex.zero);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4));gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
   size();
   const [c,g,n,k,q,u,v,z,w,y,j,pp,pf,ps,id,it,...s]=await Promise.all([SCENE.content,SCENE.grid.src,NEXT.src,COLOUR.src,SHAPES.src,OUTPUTS.src,HONOUR.src,INTERACT.src,DEVICE.src,GOODS.src,OTHERS.src,POPUP.photo,POPUP.floor.src,POPUP.sheet.src,IDEAS.src,IDEAS.time,...NEXT.obj.frames,...COLOUR.letters.map(x=>x.src),...SHAPES.letters.map(x=>x.src),...OUTPUTS.letters.map(x=>x.src),...HONOUR.letters.map(x=>x.src),...INTERACT.letters.map(x=>x.src),...DEVICE.letters.map(x=>x.src),...GOODS.letters.map(x=>x.src),...OTHERS.letters.map(x=>x.src),...POPUP.objects.map(x=>x.src),...POPUP.objects.map(x=>x.card.src),...POPUP.type.map(x=>x.src),...IDEAS.letters.map(x=>x.src),...PLANS.letters.map(x=>x.src),PLANS.label.src,...PLANS.marks.map(x=>x.src),ROOM.photo,ROOM.map,...ROOM.type.map(x=>x.src),FAIR.src,...MENU.photos,MENU.capsrc,...Object.values(MENU.cut).map(x=>x.src),TAPE.photo,TAPE.case,TAPE.cracks,TAPE.tile,TAPE.white.src,TAPE.dark.src,TAPE.cap.src,EDEN.L,EDEN.R,...Object.values(EDEN.cut).map(x=>x.src),...SCENE.shapes.map(x=>x.src)].map(pic));
@@ -1463,11 +1529,15 @@ async function start(){
 if(gl){
   start();
   addEventListener('scroll',()=>{quiet=performance.now();wake()},{passive:true});
-  addEventListener('resize',size);
-  addEventListener('pointermove',e=>{move(e);goods.move(e);[play.P.x,play.P.y]=play.pos(e);if(!play.P.in)Object.assign(play.S,{x:play.P.x,y:play.P.y});play.P.in=e.pointerType!=='touch'},{passive:true});
-  addEventListener('click',e=>{if(e.target.closest&&e.target.closest('a'))return;quiet=performance.now();wake();goods.press(e);play.click(e);if(e.pointerType==='touch')goods.leave()});
+  settled(size);
+  addEventListener('pointermove',e=>{if(e.pointerType==='touch')return;move(e);goods.move(e);[play.P.x,play.P.y]=play.pos(e);if(!play.P.in)Object.assign(play.S,{x:play.P.x,y:play.P.y});play.P.in=true},{passive:true});
+  addEventListener('click',e=>{if(performance.now()-hand.tapped<900||(e.target.closest&&e.target.closest('a')))return;quiet=performance.now();wake();goods.press(e);play.click(e);if(e.pointerType==='touch')goods.leave()});
+  if(TOUCH){
+    addEventListener('touchstart',e=>hand.start(e),{passive:true});addEventListener('touchmove',e=>hand.slide(e),{passive:true});for(const k of['touchend','touchcancel'])addEventListener(k,e=>hand.end(e),{passive:true});
+    hand.listen();
+  }
   addEventListener('keydown',e=>{if(e.key==='Escape'){play.shown=null;wake()}});
-  document.documentElement.addEventListener('pointerleave',()=>{goods.leave();play.P.in=false;m.px=null;m.tx=m.ty=0;quiet=performance.now();wake()});
+  document.documentElement.addEventListener('pointerleave',e=>{if(e.pointerType==='touch')return;goods.leave();play.P.in=false;m.px=null;m.tx=m.ty=0;quiet=performance.now();wake()});
   cv.addEventListener('webglcontextlost',e=>{e.preventDefault();ready=false});
   cv.addEventListener('webglcontextrestored',start);
 }
